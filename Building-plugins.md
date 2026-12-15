@@ -206,6 +206,7 @@ host.app;                // the app itself (see "The app" below)
 host.layers;             // { Layer, CoordinatesLayer, SegmentationLayer, FramesLayer }
 host.newId();            // a fresh unique id for an item or class
 host.ui.createFloatingWindow(options);   // a panel floating over the frame (see below)
+host.alignment;          // { capture, offer }: aligning pasted annotations (see below)
 ```
 
 ### The plugin description
@@ -218,10 +219,25 @@ host.ui.createFloatingWindow(options);   // a panel floating over the frame (see
   layerType,          // 'coordinates' (points, lines, polylines) or 'frames' (frame events)
   preferredToolId,    // the tool selected when a layer of yours is added: 'point',
                       // 'line', 'polyline' or 'pan'
+  hotkeys,            // optional; the keys your plugin handles, for the Help window (see below)
   createViewLayer(documentLayer, app),   // returns your layer (see below)
   buildSettings(app, layer),             // optional; returns an element shown in
                                          // the layer's settings panel
 }
+```
+
+`hotkeys` only tells users about keys; you still handle them yourself, with
+`app.addKeyHandler`. The Help window shows them under your plugin's name while
+the document has a layer of yours. List each way to press a hotkey as the keys
+held together, writing `CommandOrControl` for Command on a Mac and Control
+elsewhere:
+
+```js
+hotkeys: [
+  { keys: [['O']], description: 'Change the chosen keypoint\'s visibility' },
+  { keys: [['Shift', 'CommandOrControl', 'C']], description: 'Copy every court on the frame' },
+  { keys: [['<'], ['>']], description: 'Choose the previous or next keypoint' },
+]
 ```
 
 `createViewLayer` is called whenever a layer of yours is created or rebuilt
@@ -307,6 +323,9 @@ beforeShapeCommitted(app, vertices, kind)        // last chance to adjust a shap
 afterItemDragged(app, itemId)                    // after the user drags an item or a vertex
 refitItem(app, itemId)                           // the `r` key on a selected item; return true if
                                                  // you changed its geometry
+alignmentChoices(items)                          // the buttons offered after a paste (see "Copy,
+                                                 // paste and align")
+trackingSubject({ selection, all })              // what tracking mode follows (see "Tracking mode")
 ```
 
 `worldPoint` is in the canvas's shared coordinates; convert it to your layer's
@@ -345,6 +364,60 @@ dragging) is already part of their action and needs no command of its own.
 Command/Control shortcuts other than undo and redo. Check that your layer is
 `app.activeLayer` before acting, return `true` only for keys you handle, and
 leave keys alone while `app.isTypingTarget(event)` is true.
+
+### Copy, paste and align
+
+On a coordinates layer, Command/Control+C copies the selected annotation and
+Command/Control+V pastes it onto the current frame. A box then offers to align
+it with the image, in case the camera moved slightly since the frame it was
+copied from. Your layer gets all this without doing anything. To offer other
+ways to align, define `alignmentChoices(items)` on it, which returns one entry
+per button (Ctrl+A presses the first):
+
+```js
+[{ id: 'point',                           // tells the ways apart
+   label: 'Align each point',
+   shortLabel: 'Each point',              // for tracking mode's switch
+   groupsName: 'points',                  // what messages call the groups
+   groups: [{                             // each group moves as one
+     points: [{ itemId, vertexIndex }],   // the vertices to move
+     region: [[[x, y], [x, y]], [[x, y]]] // the image to follow: lines through
+   }] }]                                  // these positions, or single spots
+```
+
+If your plugin handles copy and paste itself (its key handler is asked first),
+call `host.alignment` for the same box:
+
+```js
+const capture = host.alignment.capture(layer, positions, frame);  // when copying: keeps the
+                                          // image around the positions. capture.problem says
+                                          // why it couldn't, or is null.
+host.alignment.offer({ layer, capture, items, choices });         // after pasting `items`
+```
+
+Older versions of the app have no `host.alignment`, so check for it.
+
+### Tracking mode
+
+With the T key, the user has the selected annotation copied onto each frame
+they visit and aligned with the image there. Your layer gets this for single
+items without doing anything. If your annotations are made of several items, or
+some frames must not be changed, define `trackingSubject({ selection, all })`
+(`all` is true for Shift+T), returning null when there is nothing to track, or:
+
+```js
+{ name: 'court #2',              // shown while tracking
+  parts: ['2'],                  // each is added to the frames that lack it
+  framesWith: (part) => …,       // a Set of the frames that have it
+  itemsOn: (part, frame) => …,   // its items there, [] if the frame lacks it
+  identityOf: (item) => …,       // text naming the same item on every frame
+  isLocked: (frame) => …,        // true to leave the frame as it is
+  commandAddCopies: ({ frame, sourceFrame, copies }) => ({ apply, revert }),
+                                 // copies: [{ item, vertices }], already aligned
+  select: (frame) => … }         // select the copy, ready for correcting
+```
+
+It is aligned in the ways `alignmentChoices(items)` returns, given those items.
 
 ### Floating windows
 
